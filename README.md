@@ -16,6 +16,8 @@ AH Showfile Explorer is a Python-based GUI tool that parses and displays the int
   - Copy files/folders to another location
   - Move files/folders
   - Show in Windows Explorer
+  - Reorder scenes in a show (drag or Up/Down), with an automatic zip backup to `~/AH Showfile Explorer Backups`.
+    Scenes are reordered by renaming their `SCENExxx.DAT` files; optionally renumber sequentially to remove gaps.
 - **Smart Scanning**: Automatically detects and navigates showfile directory structures
   - Recognizes AHQU/AHSQ folders
   - Scans SHOWS, SCENES, and LIBRARY subfolders

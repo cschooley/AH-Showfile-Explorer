@@ -4,6 +4,7 @@ from directory import Directory
 from library import Library
 from scene import Scene
 from show import Show
+from scene_reorder import sort_scenes
 
 
 class QuReader:
@@ -95,6 +96,7 @@ class QuReader:
                 library = QuReader.read_library(temp_filepath)
                 show.add_library(library)
 
+        sort_scenes(show.scenes)
         return show
 
     @staticmethod
