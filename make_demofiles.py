@@ -74,15 +74,17 @@ def build(fmt, top, mixer_dir, names):
     # Show folder outside SHOWS (scanner also checks the top level)
     show(fmt, os.path.join(base, "SHOW0099"), names["loose"], [(1, "Loose A"), (2, "Loose B")])
 
-    # Shared LIBRARY and SCENES folders
+    # Standalone libraries and scenes: saved on the mixer outside any show,
+    # to be combined into a show later or recalled directly
     library(fmt, os.path.join(base, "LIBRARY", "LIB0100.DAT"), "Shared PEQ")
     library(fmt, os.path.join(base, "LIBRARY", "LIB0101.DAT"), "Shared Comp")
-    scene(fmt, os.path.join(base, "SCENES", "SCENE001.DAT"), "Spare 1")
-    scene(fmt, os.path.join(base, "SCENES", "SCENE002.DAT"), "Spare 2")
+    scene(fmt, os.path.join(base, "SCENES", "SCENE001.DAT"), "Wedding")
+    scene(fmt, os.path.join(base, "SCENES", "SCENE002.DAT"), "Festival")
 
-    # Orphan scene / library directly in the mixer folder
-    scene(fmt, os.path.join(base, "SCENE007.DAT"), "Orphan")
-    library(fmt, os.path.join(base, "LIB0007.DAT"), "Orphan Lib")
+    # Standalone scene / library sitting loose in the mixer folder itself
+    # (the scanner also picks these up)
+    scene(fmt, os.path.join(base, "SCENE007.DAT"), "Root Scn")
+    library(fmt, os.path.join(base, "LIB0007.DAT"), "Root Lib")
 
 
 def main():
