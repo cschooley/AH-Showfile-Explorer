@@ -125,8 +125,8 @@ class QuReader:
         if os.path.exists(os.path.join(path, "SCENES")):
             for filename in os.listdir(os.path.join(path, "SCENES")):
                 file_path = os.path.join(path, "SCENES", filename)
-                if QuReader.is_library(file_path):
-                    temp_directory.add_library(QuReader.read_scene(file_path))
+                if QuReader.is_scene(file_path):
+                    temp_directory.add_scene(QuReader.read_scene(file_path))
 
         # Check for shows
         if os.path.exists(os.path.join(path, "SHOWS")):
@@ -149,4 +149,7 @@ class QuReader:
             if QuReader.is_scene(file_path):
                 temp_directory.add_scene(QuReader.read_scene(file_path))
 
+        temp_directory.shows.sort(key=lambda show: show.filename.lower())
+        temp_directory.libraries.sort(key=lambda library: library.filename.lower())
+        sort_scenes(temp_directory.scenes)
         return temp_directory

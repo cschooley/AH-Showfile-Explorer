@@ -248,6 +248,16 @@ class MainApplication(tk.Tk):
                     self.tree.insert(show_id, "end", text=library.name,
                                      values=(library.filename, library.path, library),
                                      tags=("library",))
+            # Insert scenes / libraries that are not part of a show
+            # (SCENES and LIBRARY folders, and loose files)
+            for scene in directory.scenes:
+                scene_id = self.tree.insert(dir_id, "end", text=scene.name,
+                                            values=(scene.filename, scene.path, scene), tags=("scene",))
+                self.item_objects[scene_id] = scene
+            for library in directory.libraries:
+                library_id = self.tree.insert(dir_id, "end", text=library.name,
+                                              values=(library.filename, library.path, library), tags=("library",))
+                self.item_objects[library_id] = library
 
     def exit_app(self):
         self.destroy()
