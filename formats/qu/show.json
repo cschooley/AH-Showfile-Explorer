@@ -1,0 +1,17 @@
+{
+  "description": "Qu show header (SHOW.DAT, 36 or 72 bytes)",
+  "fields": [
+    {
+      "name": "Name",
+      "offset": "0x00",
+      "type": "str",
+      "length": 32,
+      "confidence": "confirmed",
+      "notes": "72-byte variant has 34 unknown bytes from 0x26"
+    }
+  ],
+  "checksum": {
+    "algorithm": "none",
+    "notes": "SHOW.DAT has no checksum. qu-librarian docs/FORMAT.md"
+  }
+}

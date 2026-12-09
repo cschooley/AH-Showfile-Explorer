@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('icons', 'icons')],
+    datas=[('icons', 'icons'), ('formats', 'formats')],
     hiddenimports=['PIL', 'PIL.ImageTk', 'PIL.Image'],
     hookspath=[],
     hooksconfig={},

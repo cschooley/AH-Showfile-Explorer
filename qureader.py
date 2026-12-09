@@ -4,6 +4,7 @@ from directory import Directory
 from library import Library
 from scene import Scene
 from show import Show
+from asset import cstr
 from scene_reorder import sort_scenes
 
 
@@ -42,11 +43,13 @@ class QuReader:
         with open(path, "rb") as file:
             # Seek to the start of the name field
             file.seek(0x000001e8)
-            name_bytes = file.read(8)
+            name_bytes = file.read(20)  # 20-byte name field
             # Convert bytes to string and strip whitespace
-            name = name_bytes.decode("utf-8").strip().strip("\x00")
+            name = cstr(name_bytes)
 
-        return Library(name, filename, path)
+        library = Library(name, filename, path)
+        library.mixer = "qu"
+        return library
 
     @staticmethod
     def read_scene(path):
@@ -60,10 +63,12 @@ class QuReader:
 
         with open(path, "rb") as file:
             file.seek(0x0000000c)
-            name_bytes = file.read(8)
-            name = name_bytes.decode("utf-8").strip().strip("\x00")
+            name_bytes = file.read(32)  # 32-byte field, desk shows 14 chars
+            name = cstr(name_bytes)
 
-        return Scene(name, filename, path)
+        scene = Scene(name, filename, path)
+        scene.mixer = "qu"
+        return scene
 
     @staticmethod
     def read_show(path):
@@ -80,10 +85,13 @@ class QuReader:
             raise FileNotFoundError(f"File not found: {path}")
 
         with open(os.path.join(path, "SHOW.DAT"), "rb") as file:
-            name_bytes = file.read(16)
-            name = name_bytes.decode("utf-8").strip().strip("\x00")
+            name_bytes = file.read(32)  # 32-byte name field
+            name = cstr(name_bytes)
 
         show = Show(name, filename, path)
+        show.mixer = "qu"
+        # Highest scene number allowed in a filename (Qu: 100 scenes, numbered 0-99)
+        show.max_scene_number = 99
 
         for temp_filename in os.listdir(path):
             temp_filepath = os.path.join(path, temp_filename)
@@ -97,6 +105,7 @@ class QuReader:
                 show.add_library(library)
 
         sort_scenes(show.scenes)
+        show.libraries.sort(key=lambda library: library.filename.lower())
         return show
 
     @staticmethod

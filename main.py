@@ -11,7 +11,13 @@ from sqreader import SQReader
 from PIL import ImageTk, Image
 from show import Show
 from scene import Scene
+from library import Library
+from directory import Directory
+import datetime
 import scene_reorder
+from hexview import HexView, StringsView
+from fieldsview import FieldsView, asset_kind
+import fieldmap
 
 dir_storage = Directories()
 
@@ -24,6 +30,42 @@ def resource_path(relative_path):
     except Exception:
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
+
+
+def fill_slot_list(listbox, slots, limit=None, highlight=None, trailing=3):
+    """Fill a Listbox with every scene slot from 0 (the mixer's first scene) to the last scene.
+
+    slots: list of (scene_number, label) for occupied slots.
+    limit: mixer's highest scene number; scenes beyond it are shown in red.
+    highlight: scene number to highlight and scroll to.
+    trailing: number of free slots to show after the last scene.
+
+    Returns, for each row, the scene number if the slot is occupied, else None.
+    """
+    listbox.delete(0, "end")
+    rows = []
+    if not slots:
+        return rows
+    by_number = dict(slots)
+    last = max(by_number)
+    end = last + trailing
+    if limit is not None:
+        end = max(last, min(end, limit))
+    for slot in range(0, end + 1):
+        label = by_number.get(slot)
+        if label is None:
+            rows.append(None)
+            listbox.insert("end", f"{slot:>3}  ·")
+            listbox.itemconfigure("end", foreground="#9a9a9a")
+        else:
+            rows.append(slot)
+            listbox.insert("end", f"{slot:>3}  {label}")
+            if limit is not None and slot > limit:
+                listbox.itemconfigure("end", foreground="#b00020")
+            if slot == highlight:
+                listbox.itemconfigure("end", background="#cfe3ff")
+                listbox.see("end")
+    return rows
 
 
 class MainApplication(tk.Tk):
@@ -52,8 +94,14 @@ class MainApplication(tk.Tk):
         self.about_menu.add_command(label="Help", command=self.show_help)
         self.about_menu.add_command(label="About", command=self.show_about)
 
+        # Tree on the left, properties on the right
+        self.panes = ttk.PanedWindow(self, orient="horizontal")
+        self.panes.pack(fill="both", expand=True)
+        tree_frame = ttk.Frame(self.panes)
+        self.panes.add(tree_frame, weight=3)
+
         # Create a Treeview widget
-        self.tree = ttk.Treeview(columns=("filename", "path"))
+        self.tree = ttk.Treeview(tree_frame, columns=("filename", "path"))
 
         self.tree.column("#0", width=200, minwidth=50)
         self.tree.column("filename", width=100, minwidth=50)
@@ -64,10 +112,13 @@ class MainApplication(tk.Tk):
         self.tree.heading("path", text="Path")
 
         # Add scrollbar to treeview then pack them
-        self.tree_scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        self.tree_scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=self.tree_scrollbar.set)
         self.tree_scrollbar.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_properties())
+
+        self.build_properties_pane()
 
         # Create item context menu
         self.context_menu = tk.Menu(self, tearoff=False)
@@ -88,12 +139,173 @@ class MainApplication(tk.Tk):
         self.tree.tag_configure("show", image=self.show_icon)
         self.tree.tag_configure("scene", image=self.scene_icon)
         self.tree.tag_configure("library", image=self.library_icon)
+        self.tree.tag_configure("group", image=self.folder_icon)
 
         # Maps tree item ids to the Show / Scene / ... objects they represent
         self.item_objects = {}
 
         # Populate the tree view
         self.populate_tree()
+
+    def build_properties_pane(self):
+        self.notebook = ttk.Notebook(self.panes)
+        self.panes.add(self.notebook, weight=2)
+        pane = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(pane, text="Properties")
+        self.hex_view = HexView(self.notebook)
+        self.notebook.add(self.hex_view, text="Hex")
+        self.strings_view = StringsView(self.notebook, on_jump=self.jump_to_bytes)
+        self.notebook.add(self.strings_view, text="Strings")
+        self.fields_view = FieldsView(self.notebook, self.hex_view,
+                                      all_assets=lambda: list(self.item_objects.values()),
+                                      on_map_changed=self.show_properties)
+        self.notebook.add(self.fields_view, text="Fields")
+
+        self.prop_title = ttk.Label(pane, text="Properties", font=("TkDefaultFont", 11, "bold"))
+        self.prop_title.pack(anchor="w")
+
+        self.prop_table = ttk.Treeview(pane, columns=("value",), show="tree", height=6, selectmode="none")
+        self.prop_table.column("#0", width=110, stretch=False)
+        self.prop_table.column("value", width=220)
+        self.prop_table.pack(fill="x", pady=(4, 8))
+
+        # Scene slots of the selected show (or of the show the selected scene is in)
+        self.slots_frame = ttk.Frame(pane)
+        ttk.Label(self.slots_frame, text="Scenes in show order (grey = empty slot, skipped on recall)").pack(
+            anchor="w")
+        slot_inner = ttk.Frame(self.slots_frame)
+        slot_inner.pack(fill="both", expand=True)
+        self.slot_list = tk.Listbox(slot_inner, font="TkFixedFont", activestyle="none",
+                                    exportselection=False, width=28)
+        slot_scroll = ttk.Scrollbar(slot_inner, orient="vertical", command=self.slot_list.yview)
+        self.slot_list.configure(yscrollcommand=slot_scroll.set)
+        slot_scroll.pack(side="right", fill="y")
+        self.slot_list.pack(fill="both", expand=True)
+        self.slot_list.bind("<<ListboxSelect>>", self.on_slot_select)
+        self.slot_rows = []
+        self.slot_show = None
+        self.hex_path = None
+        self.show_properties()
+
+    def show_properties(self):
+        selection = self.tree.selection()
+        item = selection[0] if selection else None
+        obj = self.item_objects.get(item) if item else None
+        self.prop_table.delete(*self.prop_table.get_children())
+        rows = []
+        show = self.show_for_item(item) if item else None
+        highlight = None
+
+        if obj is None and item is None:
+            title = "Properties"
+        elif isinstance(obj, Show):
+            numbers = [scene_reorder.scene_number(s.filename) for s in obj.scenes]
+            numbered = [n for n in numbers if n is not None]
+            title = f"Show: {obj.name}"
+            rows = [("Folder", obj.filename), ("Path", obj.path), ("Scenes", len(obj.scenes)),
+                    ("Libraries", len(obj.libraries))]
+            if numbered:
+                span = max(numbered) - min(numbered) + 1
+                rows += [("Scene range", f"{min(numbered)} - {max(numbered)}"),
+                         ("Empty slots", span - len(numbered))]
+        elif isinstance(obj, Scene):
+            title = f"Scene: {obj.name}"
+            rows = [("Scene number", scene_reorder.scene_number(obj.filename)), ("Filename", obj.filename)]
+            if show is not None:
+                rows.append(("Show", show.name))
+                highlight = scene_reorder.scene_number(obj.filename)
+            else:
+                rows.append(("Show", "(standalone)"))
+            rows += self.file_rows(obj.path)
+        elif isinstance(obj, Library):
+            title = f"Library: {obj.name}"
+            rows = [("Filename", obj.filename)] + self.file_rows(obj.path)
+            if self.tree.parent(item) and isinstance(self.item_objects.get(self.tree.parent(item)), Show):
+                rows.insert(1, ("Show", self.item_objects[self.tree.parent(item)].name))
+        elif isinstance(obj, Directory):
+            title = f"Folder: {obj.name}"
+            rows = [("Path", obj.path), ("Shows", len(obj.shows)),
+                    ("Standalone scenes", len(obj.scenes)), ("Standalone libraries", len(obj.libraries))]
+        else:
+            title = self.tree.item(item, "text")
+            rows = [("Items", len(self.tree.get_children(item)))]
+
+        self.prop_title.configure(text=title)
+        for key, value in rows:
+            self.prop_table.insert("", "end", text=key, values=(str(value),))
+        self.prop_table.configure(height=max(1, len(rows)))
+
+        self.load_hex(obj)
+
+        self.slot_show = show
+        if show is not None and show.scenes:
+            slots = [(scene_reorder.scene_number(s.filename), s.name) for s in show.scenes
+                     if scene_reorder.scene_number(s.filename) is not None]
+            self.slot_rows = fill_slot_list(self.slot_list, slots, show.max_scene_number, highlight)
+            self.slots_frame.pack(fill="both", expand=True)
+        else:
+            self.slot_rows = []
+            self.slots_frame.pack_forget()
+
+    def load_hex(self, obj):
+        """Show the selected item's data file in the Hex and Strings tabs."""
+        path = None
+        if isinstance(obj, Show):
+            path = os.path.join(obj.path, "SHOW.DAT")
+        elif isinstance(obj, (Scene, Library)):
+            path = obj.path
+        if path and os.path.isfile(path):
+            # Remember the hex selection so editing the map doesn't lose your place
+            keep = (self.hex_view.selected, self.hex_view.sel_length) if path == self.hex_path else None
+            fmap = fieldmap.load_map(obj.mixer, asset_kind(obj)) if obj.mixer else {}
+            with open(path, "rb") as f:
+                head = f.read(0x200)  # enough for "when" conditions in the header
+            self.hex_view.load(path, fieldmap.highlight_fields(fmap, head), title=os.path.basename(path))
+            self.strings_view.load(self.hex_view.data)
+            self.fields_view.load(obj)
+            self.hex_path = path
+            if keep and keep[0] is not None:
+                self.hex_view.select(*keep)
+        else:
+            self.hex_view.clear()
+            self.strings_view.load(b"")
+            self.fields_view.load(None)
+            self.hex_path = None
+
+    def jump_to_bytes(self, offset, length):
+        self.notebook.select(self.hex_view)
+        self.hex_view.select(offset, length)
+
+    @staticmethod
+    def file_rows(path):
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return [("Path", path)]
+        modified = datetime.datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
+        return [("Path", path), ("Size", f"{stat.st_size:,} bytes"), ("Modified", modified)]
+
+    def on_slot_select(self, _event):
+        """Clicking a scene in the slot list selects it in the tree."""
+        current = self.slot_list.curselection()
+        if not current or self.slot_show is None:
+            return
+        number = self.slot_rows[current[0]]
+        if number is None:
+            return
+        for item, obj in self.item_objects.items():
+            if isinstance(obj, Scene) and obj in self.slot_show.scenes \
+                    and scene_reorder.scene_number(obj.filename) == number:
+                self.tree.see(item)
+                self.tree.selection_set(item)
+                return
+
+    def select_object(self, obj):
+        for item, candidate in self.item_objects.items():
+            if candidate is obj:
+                self.tree.see(item)
+                self.tree.selection_set(item)
+                return
 
     def show_context_menu(self, event):
         item = self.tree.identify_row(event.y)
@@ -126,7 +338,7 @@ class MainApplication(tk.Tk):
         if len(show.scenes) < 2:
             messagebox.showinfo("Reorder scenes", "This show has fewer than two scenes.")
             return
-        SceneReorderDialog(self, show, on_done=self.populate_tree)
+        SceneReorderDialog(self, show, on_done=lambda: (self.populate_tree(), self.select_object(show)))
 
     def show_in_explorer(self):
         selected_items = self.tree.selection()
@@ -134,6 +346,8 @@ class MainApplication(tk.Tk):
             return
         for item in selected_items:
             item_path = self.tree.set(item)["path"]
+            if not item_path:
+                continue  # grouping node, not a file or folder
             if os.path.isfile(item_path):
                 item_path = os.path.dirname(item_path)
             # Open the file explorer at the location of the selected item or its containing directory
@@ -149,6 +363,8 @@ class MainApplication(tk.Tk):
         for item in selected_items:
             # Get the path associated with the selected item
             item_path = self.tree.set(item)["path"]
+            if not item_path:
+                continue  # grouping node, not a file or folder
             # Determine destination path
             destination_path = os.path.join(destination_folder, os.path.basename(item_path))
             # Check if item is a directory
@@ -176,6 +392,8 @@ class MainApplication(tk.Tk):
         for item in selected_items:
             # Get the path associated with the selected item
             item_path = self.tree.set(item)["path"]
+            if not item_path:
+                continue  # grouping node, not a file or folder
             # Determine destination path
             destination_path = os.path.join(destination_folder, os.path.basename(item_path))
             # Check if item is a directory
@@ -227,6 +445,8 @@ class MainApplication(tk.Tk):
         # Clear existing items
         self.tree.delete(*self.tree.get_children())
         self.item_objects = {}
+        if hasattr(self, "prop_table"):
+            self.show_properties()
         # Populate the tree view with directory structure
         for directory in dir_storage.directories:
             # Insert directory as root item
@@ -245,19 +465,27 @@ class MainApplication(tk.Tk):
                     self.item_objects[scene_id] = scene
                 # Insert libraries under the show
                 for library in show.libraries:
-                    self.tree.insert(show_id, "end", text=library.name,
-                                     values=(library.filename, library.path, library),
-                                     tags=("library",))
-            # Insert scenes / libraries that are not part of a show
-            # (SCENES and LIBRARY folders, and loose files)
-            for scene in directory.scenes:
-                scene_id = self.tree.insert(dir_id, "end", text=scene.name,
-                                            values=(scene.filename, scene.path, scene), tags=("scene",))
-                self.item_objects[scene_id] = scene
-            for library in directory.libraries:
-                library_id = self.tree.insert(dir_id, "end", text=library.name,
-                                              values=(library.filename, library.path, library), tags=("library",))
-                self.item_objects[library_id] = library
+                    library_id = self.tree.insert(show_id, "end", text=library.name,
+                                                  values=(library.filename, library.path, library),
+                                                  tags=("library",))
+                    self.item_objects[library_id] = library
+            # Standalone scenes / libraries (saved outside any show: SCENES and
+            # LIBRARY folders, and loose files) are grouped under their own nodes
+            if directory.scenes:
+                group_id = self.tree.insert(dir_id, "end", text=f"Scenes ({len(directory.scenes)})",
+                                            values=("", ""), tags=("group",))
+                for scene in directory.scenes:
+                    scene_id = self.tree.insert(group_id, "end", text=scene.name,
+                                                values=(scene.filename, scene.path, scene), tags=("scene",))
+                    self.item_objects[scene_id] = scene
+            if directory.libraries:
+                group_id = self.tree.insert(dir_id, "end", text=f"Library ({len(directory.libraries)})",
+                                            values=("", ""), tags=("group",))
+                for library in directory.libraries:
+                    library_id = self.tree.insert(group_id, "end", text=library.name,
+                                                  values=(library.filename, library.path, library),
+                                                  tags=("library",))
+                    self.item_objects[library_id] = library
 
     def exit_app(self):
         self.destroy()
@@ -303,26 +531,65 @@ class SceneReorderDialog(tk.Toplevel):
         for label, delta in (("Top", "top"), ("Up", -1), ("Down", 1), ("Bottom", "bottom")):
             ttk.Button(buttons, text=label, command=lambda d=delta: self.move(d)).pack(fill="x", pady=2)
 
-        self.compact_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(self, text="Renumber sequentially (remove gaps between scene numbers)",
-                        variable=self.compact_var, command=self.refresh).grid(
-            row=2, column=0, columnspan=3, sticky="w", padx=8, pady=4)
+        # Preview of every scene slot as the mixer will see it, empty ones included
+        ttk.Label(self, text="On the mixer (preview)\nGrey slots are empty and skipped on recall.").grid(
+            row=0, column=3, columnspan=2, sticky="w", padx=8, pady=(8, 4))
+        self.preview = tk.Listbox(self, width=30, height=20, font="TkFixedFont", activestyle="none",
+                                  exportselection=False, takefocus=False)
+        self.preview.grid(row=1, column=3, sticky="nsew", padx=(8, 0))
+        preview_scroll = ttk.Scrollbar(self, orient="vertical", command=self.preview.yview)
+        preview_scroll.grid(row=1, column=4, sticky="ns", padx=(0, 8))
+        self.preview.configure(yscrollcommand=preview_scroll.set)
+        # Read-only: selecting in the preview selects that scene in the order list
+        self.preview.bind("<<ListboxSelect>>", self.on_preview_select)
+        self.listbox.bind("<<ListboxSelect>>", lambda e: self.refresh_preview())
+        self.preview_rows = []  # index in self.scenes for each preview row, or None if empty
+
+        numbering = ttk.LabelFrame(self, text="Scene numbering")
+        numbering.grid(row=2, column=0, columnspan=5, sticky="ew", padx=8, pady=4)
+        self.mode_var = tk.StringVar(value=scene_reorder.KEEP)
+        self.gap_var = tk.IntVar(value=1)
+        ttk.Radiobutton(numbering, text="Keep current scene numbers (existing gaps stay where they are)",
+                        value=scene_reorder.KEEP, variable=self.mode_var, command=self.refresh).grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=4)
+        ttk.Radiobutton(numbering, text="Sequential (remove gaps)",
+                        value=scene_reorder.SEQUENTIAL, variable=self.mode_var, command=self.refresh).grid(
+            row=1, column=0, columnspan=3, sticky="w", padx=4)
+        ttk.Radiobutton(numbering, text="Spaced: leave", value=scene_reorder.SPACED,
+                        variable=self.mode_var, command=self.refresh).grid(row=2, column=0, sticky="w", padx=4)
+        ttk.Spinbox(numbering, from_=1, to=50, width=4, textvariable=self.gap_var,
+                    command=self.on_gap_change).grid(row=2, column=1, sticky="w")
+        ttk.Label(numbering, text="empty scene slot(s) between scenes").grid(row=2, column=2, sticky="w", padx=4)
+        self.gap_var.trace_add("write", lambda *_: self.on_gap_change())
+
+        self.status = ttk.Label(self, foreground="#b00020")
+        self.status.grid(row=3, column=0, columnspan=5, sticky="w", padx=8)
 
         actions = ttk.Frame(self)
-        actions.grid(row=3, column=0, columnspan=3, sticky="e", padx=8, pady=8)
+        actions.grid(row=4, column=0, columnspan=5, sticky="e", padx=8, pady=8)
         ttk.Button(actions, text="Cancel", command=self.destroy).pack(side="right", padx=(4, 0))
         ttk.Button(actions, text="Apply", command=self.apply).pack(side="right")
 
         self.columnconfigure(0, weight=1)
+        self.columnconfigure(3, weight=1)
         self.rowconfigure(1, weight=1)
         self.refresh()
         self.grab_set()
 
+    def gap(self):
+        try:
+            return max(1, int(self.gap_var.get()))
+        except (tk.TclError, ValueError):
+            return 1
+
+    def on_gap_change(self):
+        # Touching the spinbox implies spaced numbering
+        self.mode_var.set(scene_reorder.SPACED)
+        self.refresh()
+
     def target_numbers(self):
-        numbers = sorted(n for n in self.original_numbers if n is not None)
-        if self.compact_var.get() and numbers:
-            numbers = list(range(numbers[0], numbers[0] + len(numbers)))
-        return numbers
+        numbers = [n for n in self.original_numbers if n is not None]
+        return scene_reorder.target_numbers(numbers, self.mode_var.get(), self.gap())
 
     def refresh(self, select=None):
         if select is None:
@@ -333,6 +600,33 @@ class SceneReorderDialog(tk.Toplevel):
             old = scene_reorder.scene_number(scene.filename)
             moved = "" if old == number else f"  (was {old})"
             self.listbox.insert("end", f"{number:>3}  {scene.name:<16}{moved}")
+        numbers = self.target_numbers()
+        limit = self.show.max_scene_number
+        if limit is not None and numbers and numbers[-1] > limit:
+            self.status.configure(text=f"Last scene would be {numbers[-1]}; this mixer stops at {limit}.")
+        else:
+            self.status.configure(text="")
+        self.refresh_preview()
+
+    def refresh_preview(self):
+        numbers = self.target_numbers()
+        current = self.listbox.curselection()
+        highlight = numbers[current[0]] if current and current[0] < len(numbers) else None
+        slots = [(number, scene.name) for number, scene in zip(numbers, self.scenes)]
+        self.preview_numbers = fill_slot_list(self.preview, slots, self.show.max_scene_number, highlight)
+        self.preview_rows = [None if n is None else numbers.index(n) for n in self.preview_numbers]
+
+    def on_preview_select(self, _event):
+        current = self.preview.curselection()
+        if not current:
+            return
+        self.preview.selection_clear(0, "end")
+        index = self.preview_rows[current[0]]
+        if index is not None:
+            self.listbox.selection_clear(0, "end")
+            self.listbox.selection_set(index)
+            self.listbox.see(index)
+            self.refresh_preview()
         if select is not None:
             self.listbox.selection_set(select)
             self.listbox.see(select)
@@ -367,7 +661,8 @@ class SceneReorderDialog(tk.Toplevel):
 
     def apply(self):
         try:
-            plan = scene_reorder.plan_reorder(self.scenes, compact=self.compact_var.get())
+            plan = scene_reorder.plan_reorder(self.scenes, mode=self.mode_var.get(), gap=self.gap(),
+                                              max_number=self.show.max_scene_number)
         except ValueError as e:
             messagebox.showerror("Reorder scenes", str(e), parent=self)
             return

@@ -1,0 +1,22 @@
+{
+  "description": "SQ library file (LIBxxxx.DAT)",
+  "fields": [
+    {
+      "name": "Name",
+      "offset": "0x170",
+      "type": "str",
+      "length": 16,
+      "confidence": "confirmed",
+      "notes": "From the original AH-Showfile-Explorer parser; null padded"
+    },
+    {
+      "name": "Library type",
+      "offset": null,
+      "type": "u8",
+      "confidence": "guess",
+      "notes": "Integer ~1-5 giving the library type (channel, FX, ...). Offset unknown: diff real libraries of different types.",
+      "enum": {}
+    }
+  ],
+  "checksum": null
+}

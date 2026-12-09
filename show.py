@@ -7,6 +7,7 @@ class Show(Asset):
         super().__init__(name, filename, path)
         self.scenes = []
         self.libraries = []
+        self.max_scene_number = None
 
     def add_scene(self, scene):
         self.scenes.append(scene)

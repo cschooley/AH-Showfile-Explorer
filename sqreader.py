@@ -4,6 +4,7 @@ from directory import Directory
 from library import Library
 from scene import Scene
 from show import Show
+from asset import cstr
 from scene_reorder import sort_scenes
 
 
@@ -45,10 +46,12 @@ class SQReader:
             file.seek(0x00000170)
             name_bytes = file.read(16)
             # Convert bytes to string and strip whitespace
-            name = name_bytes.decode("utf-8").strip().strip("\x00")
+            name = cstr(name_bytes)
 
         # Create and return the library object
-        return Library(name, filename, path)
+        library = Library(name, filename, path)
+        library.mixer = "sq"
+        return library
 
     @staticmethod
     def read_scene(path):
@@ -63,9 +66,11 @@ class SQReader:
         with open(path, "rb") as file:
             file.seek(0x00000014)
             name_bytes = file.read(16)
-            name = name_bytes.decode("utf-8").strip().strip("\x00")
+            name = cstr(name_bytes)
 
-        return Scene(name, filename, path)
+        scene = Scene(name, filename, path)
+        scene.mixer = "sq"
+        return scene
 
     @staticmethod
     def read_show(path):
@@ -83,9 +88,12 @@ class SQReader:
 
         with open(os.path.join(path, "SHOW.DAT"), "rb") as file:
             name_bytes = file.read(16)
-            name = name_bytes.decode("utf-8").strip().strip("\x00")
+            name = cstr(name_bytes)
 
         show = Show(name, filename, path)
+        show.mixer = "sq"
+        # Highest scene number allowed in a filename (SQ: 300 scenes, numbered 0-299)
+        show.max_scene_number = 299
 
         for temp_filename in os.listdir(path):
             temp_filepath = os.path.join(path, temp_filename)
@@ -99,6 +107,7 @@ class SQReader:
                 show.add_library(library)
 
         sort_scenes(show.scenes)
+        show.libraries.sort(key=lambda library: library.filename.lower())
         return show
 
     @staticmethod

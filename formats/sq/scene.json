@@ -1,0 +1,14 @@
+{
+  "description": "SQ scene file (SCENExxx.DAT)",
+  "fields": [
+    {
+      "name": "Name",
+      "offset": "0x14",
+      "type": "str",
+      "length": 16,
+      "confidence": "confirmed",
+      "notes": "From the original AH-Showfile-Explorer parser; null padded"
+    }
+  ],
+  "checksum": null
+}
